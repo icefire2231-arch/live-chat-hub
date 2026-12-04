@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Live Chat Hub</title>
+<style>
+  :root {
+    --bg: #f5f6f8; --panel: #ffffff; --text: #1b1f27; --muted: #667085; --line: #e1e4ea;
+    --twitch: #9146ff; --youtube: #e5002d; --facebook: #1877f2; --tiktok: #00a3a1;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #14161b; --panel: #1d2027; --text: #eceef2; --muted: #8b93a3; --line: #2c303a;
+      --twitch: #a970ff; --youtube: #ff4d6a; --facebook: #4c9aff; --tiktok: #25d9d6;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--bg); color: var(--text);
+    font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    display: flex; flex-direction: column;
+  }
+  header { padding: 12px 16px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  h1 { font-size: 17px; margin: 0 12px 0 0; }
+  input, button {
+    font: inherit; color: var(--text); background: var(--bg);
+    border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px;
+  }
+  button { cursor: pointer; }
+  button:hover:not(:disabled) { border-color: var(--muted); }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  :focus-visible { outline: 2px solid var(--facebook); outline-offset: 2px; }
+  .connect { display: flex; gap: 6px; align-items: center; }
+  .connect input { width: 150px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex: none; }
+  .tw { background: var(--twitch); } .yt { background: var(--youtube); }
+  .fb { background: var(--facebook); } .tt { background: var(--tiktok); }
+  .filters { margin-top: 10px; }
+  .filter { display: flex; align-items: center; gap: 6px; }
+  .filter[aria-pressed="true"] { background: var(--text); color: var(--bg); border-color: var(--text); }
+  .count { color: var(--muted); font-size: 13px; }
+  .filter[aria-pressed="true"] .count { color: inherit; opacity: .7; }
+  #status { color: var(--muted); font-size: 13px; margin-left: auto; }
+  main { flex: 1; overflow-y: auto; padding: 8px 16px; }
+  .empty { color: var(--muted); padding: 32px 0; text-align: center; }
+  .msg { display: flex; gap: 8px; padding: 5px 0; align-items: baseline; }
+  .msg .dot { margin-top: 5px; align-self: flex-start; }
+  .time { color: var(--muted); font-size: 12px; flex: none; font-variant-numeric: tabular-nums; }
+  .author { font-weight: 600; flex: none; }
+  .text { overflow-wrap: anywhere; }
+  footer { padding: 8px 16px; background: var(--panel); border-top: 1px solid var(--line); }
+  .hint { color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="row">
+    <h1>Live Chat Hub</h1>
+    <div class="connect">
+      <span class="dot tw"></span>
+      <input id="twitchChannel" placeholder="Chaîne Twitch" autocomplete="off" aria-label="Nom de la chaîne Twitch">
+      <button id="twitchBtn">Connecter</button>
+    </div>
+    <button disabled title="Nécessite une connexion Google, prévue à l’étape suivante"><span class="dot yt"></span> YouTube (bientôt)</button>
+    <button disabled title="Prévu plus tard"><span class="dot fb"></span> Facebook (bientôt)</button>
+    <button disabled title="Nécessite un petit serveur"><span class="dot tt"></span> TikTok (bientôt)</button>
+    <span id="status">Aucune connexion</span>
+  </div>
+  <div class="row filters" id="filters" role="group" aria-label="Filtrer par plateforme"></div>
+</header>
+
+<main id="feed" aria-live="polite">
+  <div class="empty" id="empty">Connecte une chaîne Twitch pour voir les messages arriver ici.</div>
+</main>
+
+<footer class="row">
+  <button id="pauseBtn" aria-pressed="false">Mettre en pause le défilement</button>
+  <button id="demoBtn">Messages de test</button>
+  <button id="clearBtn">Vider</button>
+  <span class="hint">Les 500 derniers messages sont conservés.</span>
+</footer>
+
+<script>
+const PLATFORMS = {
+  twitch:   { label: "Twitch",   cls: "tw" },
+  youtube:  { label: "YouTube",  cls: "yt" },
+  facebook: { label: "Facebook", cls: "fb" },
+  tiktok:   { label: "TikTok",   cls: "tt" }
+};
+const MAX_MESSAGES = 500;
+
+const state = {
+  messages: [],                      // flux unifié
+  active: new Set(Object.keys(PLATFORMS)), // plateformes affichées
+  paused: false
+};
+
+const feed = document.getElementById("feed");
+const empty = document.getElementById("empty");
+const filtersEl = document.getElementById("filters");
+const statusEl = document.getElementById("status");
+
+/* ---------- Filtres ---------- */
+function counts() {
+  const c = {};
+  for (const m of state.messages) c[m.platform] = (c[m.platform] || 0) + 1;
+  return c;
+}
+
+function renderFilters() {
+  const c = counts();
+  filtersEl.textContent = "";
+  const all = state.active.size === Object.keys(PLATFORMS).length;
+
+  const btnAll = document.createElement("button");
+  btnAll.className = "filter";
+  btnAll.setAttribute("aria-pressed", String(all));
+  btnAll.textContent = "Tous";
+  btnAll.onclick = () => { state.active = new Set(Object.keys(PLATFORMS)); refresh(); };
+  filtersEl.appendChild(btnAll);
+
+  for (const [key, p] of Object.entries(PLATFORMS)) {
+    const b = document.createElement("button");
+    b.className = "filter";
+    b.setAttribute("aria-pressed", String(!all && state.active.has(key)));
+    b.innerHTML = '<span class="dot ' + p.cls + '"></span>';
+    b.append(p.label + " ");
+    const n = document.createElement("span");
+    n.className = "count";
+    n.textContent = c[key] || 0;
+    b.appendChild(n);
+    // Clic : n'afficher que cette plateforme. Ctrl/Maj + clic : ajouter ou retirer.
+    b.onclick = (e) => {
+      if (e.ctrlKey || e.shiftKey || e.metaKey) {
+        if (all) state.active = new Set([key]);
+        else if (state.active.has(key)) state.active.delete(key);
+        else state.active.add(key);
+        if (state.active.size === 0) state.active = new Set(Object.keys(PLATFORMS));
+      } else {
+        state.active = new Set([key]);
+      }
+      refresh();
+    };
+    filtersEl.appendChild(b);
+  }
+}
+
+/* ---------- Affichage ---------- */
+function messageNode(m) {
+  const p = PLATFORMS[m.platform];
+  const el = document.createElement("div");
+  el.className = "msg";
+  el.dataset.platform = m.platform;
+
+  const dot = document.createElement("span");
+  dot.className = "dot " + p.cls;
+  dot.title = p.label;
+
+  const time = document.createElement("span");
+  time.className = "time";
+  time.textContent = new Date(m.time).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+
+  const author = document.createElement("span");
+  author.className = "author";
+  author.textContent = m.author;
+  if (m.color) author.style.color = m.color;
+
+  const text = document.createElement("span");
+  text.className = "text";
+  text.textContent = m.text; // textContent : jamais d'HTML injecté depuis le chat
+
+  el.append(dot, time, author, text);
+  return el;
+}
+
+function scrollDown() {
+  if (!state.paused) feed.scrollTop = feed.scrollHeight;
+}
+
+function refresh() {
+  feed.textContent = "";
+  const visible = state.messages.filter(m => state.active.has(m.platform));
+  if (visible.length === 0) {
+    feed.appendChild(empty);
+  } else {
+    const frag = document.createDocumentFragment();
+    visible.forEach(m => frag.appendChild(messageNode(m)));
+    feed.appendChild(frag);
+  }
+  renderFilters();
+  scrollDown();
+}
+
+// Point d'entrée commun : chaque connecteur appelle addMessage()
+function addMessage(m) {
+  state.messages.push(m);
+  if (state.messages.length > MAX_MESSAGES) state.messages.shift();
+  if (empty.parentNode) empty.remove();
+  if (state.active.has(m.platform)) {
+    feed.appendChild(messageNode(m));
+    while (feed.children.length > MAX_MESSAGES) feed.firstChild.remove();
+    scrollDown();
+  }
+  renderFilters();
+}
+
+/* ---------- Connecteur Twitch (lecture anonyme, sans connexion) ---------- */
+let twitchSocket = null;
+
+function connectTwitch(channel) {
+  channel = channel.trim().replace(/^#/, "").toLowerCase();
+  if (!channel) return;
+  if (twitchSocket) { twitchSocket.onclose = null; twitchSocket.close(); }
+
+  statusEl.textContent = "Twitch : connexion à " + channel + "…";
+  const ws = new WebSocket("wss://irc-ws.chat.twitch.tv:443");
+  twitchSocket = ws;
+
+  ws.onopen = () => {
+    ws.send("CAP REQ :twitch.tv/tags");
+    ws.send("PASS SCHMOOPIIE");
+    ws.send("NICK justinfan" + Math.floor(10000 + Math.random() * 89999));
+    ws.send("JOIN #" + channel);
+  };
+
+  ws.onmessage = (ev) => {
+    for (const line of ev.data.split("\r\n")) {
+      if (!line) continue;
+      if (line.startsWith("PING")) { ws.send("PONG :tmi.twitch.tv"); continue; }
+      if (line.includes(" JOIN #")) { statusEl.textContent = "Twitch : connecté à " + channel; continue; }
+      const m = line.match(/^@(\S+) :([^!]+)![^ ]+ PRIVMSG #\S+ :(.*)$/);
+      if (!m) continue;
+      const tags = Object.fromEntries(m[1].split(";").map(t => t.split("=")));
+      addMessage({
+        platform: "twitch",
+        author: tags["display-name"] || m[2],
+        color: tags["color"] || "",
+        text: m[3],
+        time: Number(tags["tmi-sent-ts"]) || Date.now()
+      });
+    }
+  };
+
+  ws.onclose = () => {
+    statusEl.textContent = "Twitch : reconnexion…";
+    setTimeout(() => { if (twitchSocket === ws) connectTwitch(channel); }, 3000);
+  };
+  ws.onerror = () => { statusEl.textContent = "Twitch : erreur de connexion"; };
+
+  try { localStorage.setItem("twitchChannel", channel); } catch (e) {}
+}
+
+/* ---------- Boutons ---------- */
+document.getElementById("twitchBtn").onclick = () =>
+  connectTwitch(document.getElementById("twitchChannel").value);
+document.getElementById("twitchChannel").addEventListener("keydown", e => {
+  if (e.key === "Enter") connectTwitch(e.target.value);
+});
+
+const pauseBtn = document.getElementById("pauseBtn");
+pauseBtn.onclick = () => {
+  state.paused = !state.paused;
+  pauseBtn.setAttribute("aria-pressed", String(state.paused));
+  pauseBtn.textContent = state.paused ? "Reprendre le défilement" : "Mettre en pause le défilement";
+  if (!state.paused) scrollDown();
+};
+
+document.getElementById("clearBtn").onclick = () => { state.messages = []; refresh(); };
+
+document.getElementById("demoBtn").onclick = () => {
+  const demo = [
+    ["twitch", "Léa", "Salut tout le monde !"],
+    ["youtube", "Marc", "Bonne soirée depuis YouTube"],
+    ["facebook", "Sofia", "Je viens d’arriver, c’est quoi le jeu ?"],
+    ["tiktok", "Nico", "Trop fort ce live"]
+  ];
+  demo.forEach(([platform, author, text], i) =>
+    setTimeout(() => addMessage({ platform, author, text, color: "", time: Date.now() }), i * 400));
+};
+
+/* ---------- Démarrage ---------- */
+try {
+  const saved = localStorage.getItem("twitchChannel");
+  if (saved) document.getElementById("twitchChannel").value = saved;
+} catch (e) {}
+renderFilters();
+</script>
+</body>
+</html>
