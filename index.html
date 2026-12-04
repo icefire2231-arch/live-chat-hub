@@ -110,6 +110,8 @@
     <button id="fsPlus" aria-label="Texte plus grand">A+</button>
     <button id="themeBtn">Clair / Sombre</button>
     <label><input type="checkbox" id="sound"> Son si mot surligné</label>
+    <button id="linkBtn" title="Crée un lien qui contient déjà ta chaîne et ton live">Créer le lien OBS</button>
+    <input type="text" id="obsLink" readonly hidden aria-label="Lien pour OBS">
     <button id="obsBtn" title="Cache tout sauf le chat. Échap pour revenir.">Vue OBS</button>
   </div>
 </header>
@@ -577,15 +579,40 @@ try {
 } catch (e) {}
 renderFilters();
 
-// Vue OBS : ouvrir la page avec #obs à la fin de l'adresse, elle se reconnecte toute seule
-if (location.hash === "#obs") {
-  document.body.dataset.obs = "1";
-  try {
-    const ch = localStorage.getItem("twitchChannel");
+// Lien OBS : #obs&twitch=nom&yt=IDVIDEO&key=CLE (la page se connecte toute seule)
+document.getElementById("linkBtn").onclick = async () => {
+  const tw = document.getElementById("twitchChannel").value.trim().replace(/^#/, "");
+  const key = document.getElementById("ytKey").value.trim();
+  const id = ytVideoId(document.getElementById("ytVideo").value);
+  let h = "#obs";
+  if (tw) h += "&twitch=" + encodeURIComponent(tw);
+  if (id && key) h += "&yt=" + id + "&key=" + encodeURIComponent(key);
+  const url = location.href.split("#")[0] + h;
+  const box = document.getElementById("obsLink");
+  box.value = url; box.hidden = false; box.select();
+  let copied = false;
+  try { await navigator.clipboard.writeText(url); copied = true; } catch (e) {}
+  document.getElementById("badgeStatus").textContent =
+    (copied ? "Lien copié" : "Lien prêt (copie-le)") + " : colle-le dans la source Navigateur d’OBS. Ne le partage pas, il contient ta clé YouTube. ";
+};
+
+// Vue OBS : l'adresse se termine par #obs (+ éventuellement &twitch=... &yt=... &key=...)
+{
+  const tokens = location.hash.slice(1).split("&");
+  if (tokens[0] === "obs") {
+    document.body.dataset.obs = "1";
+    const q = {};
+    for (const t of tokens.slice(1)) {
+      const [k, ...v] = t.split("=");
+      try { q[k] = decodeURIComponent(v.join("=")); } catch (e) {}
+    }
+    let saved = {};
+    try { saved = { ch: localStorage.getItem("twitchChannel"), k: localStorage.getItem("ytKey"), v: localStorage.getItem("ytVideo") }; } catch (e) {}
+    const ch = q.twitch || saved.ch;
     if (ch) connectTwitch(ch);
-    const k = localStorage.getItem("ytKey"), v = localStorage.getItem("ytVideo");
-    if (k && v) connectYouTube(k, v);
-  } catch (e) {}
+    const key = q.key || saved.k, vid = q.yt || saved.v;
+    if (key && vid) connectYouTube(key, vid);
+  }
 }
 </script>
 </body>
