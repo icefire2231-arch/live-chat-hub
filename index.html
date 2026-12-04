@@ -70,6 +70,7 @@
   .msg.hl { background: rgba(255, 190, 0, .22); }
   .msg.super { background: rgba(255, 190, 0, .35); }
   .bimg { height: 1.25em; width: auto; flex: none; align-self: center; }
+  #exitObs { position: fixed; top: 8px; right: 8px; z-index: 5; background: var(--panel); box-shadow: 0 2px 8px rgba(0,0,0,.3); }
   .text { min-width: 0; }
   body[data-obs] main { overflow-x: hidden; }
   .emote { height: 1.6em; vertical-align: middle; }
@@ -118,6 +119,7 @@
   </div>
 </header>
 
+<button id="exitObs" hidden>← Quitter la vue OBS</button>
 <div id="pinned" hidden></div>
 
 <main id="feed" aria-live="polite">
@@ -568,8 +570,16 @@ document.getElementById("themeBtn").onclick = () => {
   const dark = cfg.theme ? cfg.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
   cfg.theme = dark ? "light" : "dark"; saveCfg(); applyCfg();
 };
-document.getElementById("obsBtn").onclick = () => { document.body.dataset.obs = "1"; };
-addEventListener("keydown", e => { if (e.key === "Escape") delete document.body.dataset.obs; });
+const exitBtn = document.getElementById("exitObs");
+function exitObs() {
+  delete document.body.dataset.obs;
+  exitBtn.hidden = true;
+  if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+}
+// Le bouton « Quitter » n'apparaît que si on a cliqué sur Vue OBS (pas quand OBS charge le lien #obs)
+document.getElementById("obsBtn").onclick = () => { document.body.dataset.obs = "1"; exitBtn.hidden = false; };
+exitBtn.onclick = exitObs;
+addEventListener("keydown", e => { if (e.key === "Escape") exitObs(); });
 applyCfg();
 
 /* ---------- Démarrage ---------- */
