@@ -124,7 +124,7 @@
   <button id="pauseBtn" aria-pressed="false">Mettre en pause le défilement</button>
   <button id="demoBtn">Messages de test</button>
   <button id="clearBtn">Vider</button>
-  <span class="hint">Clique sur un message pour l’épingler. 500 messages conservés.</span>
+  <span class="hint" id="badgeStatus"></span><span class="hint">Clique sur un message pour l’épingler. 500 messages conservés.</span>
 </footer>
 
 <script>
@@ -283,10 +283,17 @@ function messageNode(m) {
   if (m.color) author.style.color = m.color;
 
   const tb = (m.tbadges || []).map(k => {
-    const info = BADGE_IMG[k];
+    const info = BADGE_IMG[k] || STATIC_BADGES[k.split("/")[0]];
     if (info) {
       const i = document.createElement("img");
       i.className = "bimg"; i.src = info.url; i.alt = info.title; i.title = info.title;
+      i.onerror = () => {
+        const label = TW_BADGES[k.split("/")[0]];
+        if (!label) { i.remove(); return; }
+        const t = document.createElement("span");
+        t.className = "badge"; t.textContent = label;
+        i.replaceWith(t);
+      };
       return i;
     }
     const label = TW_BADGES[k.split("/")[0]];
@@ -336,6 +343,16 @@ function addMessage(m) {
 /* ---------- Connecteur Twitch (lecture anonyme, sans connexion) ---------- */
 let twitchSocket = null;
 const BADGE_IMG = {};
+const cdn = id => "https://static-cdn.jtvnw.net/badges/v1/" + id + "/2";
+const STATIC_BADGES = {
+  moderator:   { url: cdn("3267646d-33f0-4b17-b3df-f923a41db1d0"), title: "Modérateur" },
+  vip:         { url: cdn("b817aba4-fad8-49e2-b88a-7cc744dfa6ec"), title: "VIP" },
+  broadcaster: { url: cdn("5527c58c-fb7d-422d-b71b-f309dcb85cc1"), title: "Streamer" },
+  turbo:       { url: cdn("bd444ec6-8f34-4bf9-91f4-af1e3428d80f"), title: "Turbo" },
+  premium:     { url: cdn("bbbe0db0-a598-423e-86d0-f9fb98ca1933"), title: "Prime Gaming" },
+  partner:     { url: cdn("d12a2e27-16f6-41d0-ab77-b780518f00a3"), title: "Partenaire" },
+  staff:       { url: cdn("d97c37bd-a6f5-4c38-8f57-4e4bef88af34"), title: "Staff Twitch" }
+};
 async function loadBadges(channel) {
   const urls = ["https://api.ivr.fi/v2/twitch/badges/global",
                 "https://api.ivr.fi/v2/twitch/badges/channel?login=" + encodeURIComponent(channel)];
@@ -347,7 +364,10 @@ async function loadBadges(channel) {
         BADGE_IMG[set.setID + "/" + v.id] = { url: v.image_url_2x || v.image_url_1x, title: v.title || set.setID };
     } catch (e) {}
   }
-  if (Object.keys(BADGE_IMG).length) refresh();
+  const n = Object.keys(BADGE_IMG).length;
+  document.getElementById("badgeStatus").textContent =
+    n ? "Badges chargés : " + n : "Service de badges injoignable (seuls modo, VIP, streamer… sont en image)";
+  if (n) refresh();
 }
 const TW_BADGES = { broadcaster: "Streamer", moderator: "Modo", vip: "VIP", subscriber: "Abo" };
 const parseEmotes = str => !str ? [] : str.split("/").flatMap(g => {
