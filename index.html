@@ -69,6 +69,7 @@
   .msg:hover { background: var(--line); }
   .msg.hl { background: rgba(255, 190, 0, .22); }
   .msg.super { background: rgba(255, 190, 0, .35); }
+  .bimg { height: 1.25em; width: auto; flex: none; align-self: center; }
   .emote { height: 1.6em; vertical-align: middle; }
   #pinned { padding: 10px 16px; background: var(--panel); border-bottom: 2px solid var(--facebook); font-size: 1.25em; }
   body[data-obs] { background: transparent; --text: #fff; --muted: #d0d4dc; }
@@ -281,7 +282,21 @@ function messageNode(m) {
   author.textContent = m.author;
   if (m.color) author.style.color = m.color;
 
-  el.append(dot, time, ...badges, author, renderText(m));
+  const tb = (m.tbadges || []).map(k => {
+    const info = BADGE_IMG[k];
+    if (info) {
+      const i = document.createElement("img");
+      i.className = "bimg"; i.src = info.url; i.alt = info.title; i.title = info.title;
+      return i;
+    }
+    const label = TW_BADGES[k.split("/")[0]];
+    if (!label) return null;
+    const x = document.createElement("span");
+    x.className = "badge"; x.textContent = label;
+    return x;
+  }).filter(Boolean);
+
+  el.append(dot, time, ...tb, ...badges, author, renderText(m));
   el.onclick = () => pin(m);
   return el;
 }
@@ -320,6 +335,20 @@ function addMessage(m) {
 
 /* ---------- Connecteur Twitch (lecture anonyme, sans connexion) ---------- */
 let twitchSocket = null;
+const BADGE_IMG = {};
+async function loadBadges(channel) {
+  const urls = ["https://api.ivr.fi/v2/twitch/badges/global",
+                "https://api.ivr.fi/v2/twitch/badges/channel?login=" + encodeURIComponent(channel)];
+  for (const url of urls) {
+    try {
+      const sets = await (await fetch(url)).json();
+      if (!Array.isArray(sets)) continue;
+      for (const set of sets) for (const v of set.versions || [])
+        BADGE_IMG[set.setID + "/" + v.id] = { url: v.image_url_2x || v.image_url_1x, title: v.title || set.setID };
+    } catch (e) {}
+  }
+  if (Object.keys(BADGE_IMG).length) refresh();
+}
 const TW_BADGES = { broadcaster: "Streamer", moderator: "Modo", vip: "VIP", subscriber: "Abo" };
 const parseEmotes = str => !str ? [] : str.split("/").flatMap(g => {
   const [id, ranges] = g.split(":");
@@ -332,6 +361,7 @@ function connectTwitch(channel) {
   if (twitchSocket) { twitchSocket.onclose = null; twitchSocket.close(); }
 
   statusEl.textContent = "Twitch : connexion à " + channel + "…";
+  loadBadges(channel);
   const ws = new WebSocket("wss://irc-ws.chat.twitch.tv:443");
   twitchSocket = ws;
 
@@ -355,7 +385,7 @@ function connectTwitch(channel) {
         author: tags["display-name"] || m[2],
         color: tags["color"] || "",
         text: m[3],
-        badges: (tags.badges || "").split(",").map(b => TW_BADGES[b.split("/")[0]]).filter(Boolean),
+        tbadges: (tags.badges || "").split(",").filter(Boolean),
         emotes: parseEmotes(tags.emotes),
         time: Number(tags["tmi-sent-ts"]) || Date.now()
       });
