@@ -70,6 +70,8 @@
   .msg.hl { background: rgba(255, 190, 0, .22); }
   .msg.super { background: rgba(255, 190, 0, .35); }
   .bimg { height: 1.25em; width: auto; flex: none; align-self: center; }
+  .text { min-width: 0; }
+  body[data-obs] main { overflow-x: hidden; }
   .emote { height: 1.6em; vertical-align: middle; }
   #pinned { padding: 10px 16px; background: var(--panel); border-bottom: 2px solid var(--facebook); font-size: 1.25em; }
   body[data-obs] { background: transparent; --text: #fff; --muted: #d0d4dc; }
@@ -584,7 +586,7 @@ document.getElementById("linkBtn").onclick = async () => {
   const tw = document.getElementById("twitchChannel").value.trim().replace(/^#/, "");
   const key = document.getElementById("ytKey").value.trim();
   const id = ytVideoId(document.getElementById("ytVideo").value);
-  let h = "#obs";
+  let h = "#obs&fs=" + cfg.fs;
   if (tw) h += "&twitch=" + encodeURIComponent(tw);
   if (id && key) h += "&yt=" + id + "&key=" + encodeURIComponent(key);
   const url = location.href.split("#")[0] + h;
@@ -606,6 +608,7 @@ document.getElementById("linkBtn").onclick = async () => {
       const [k, ...v] = t.split("=");
       try { q[k] = decodeURIComponent(v.join("=")); } catch (e) {}
     }
+    if (q.fs) { cfg.fs = Math.min(40, Math.max(10, +q.fs || cfg.fs)); applyCfg(); }
     let saved = {};
     try { saved = { ch: localStorage.getItem("twitchChannel"), k: localStorage.getItem("ytKey"), v: localStorage.getItem("ytVideo") }; } catch (e) {}
     const ch = q.twitch || saved.ch;
