@@ -15,6 +15,10 @@
       --twitch: #a970ff; --youtube: #ff4d6a; --facebook: #4c9aff; --tiktok: #25d9d6;
     }
   }
+  :root[data-theme="dark"] {
+    --bg: #14161b; --panel: #1d2027; --text: #eceef2; --muted: #8b93a3; --line: #2c303a;
+    --twitch: #a970ff; --youtube: #ff4d6a; --facebook: #4c9aff; --tiktok: #25d9d6;
+  }
   * { box-sizing: border-box; }
   html, body { height: 100%; margin: 0; }
   body {
@@ -58,6 +62,20 @@
   .time { color: var(--muted); font-size: 12px; flex: none; font-variant-numeric: tabular-nums; }
   .author { font-weight: 600; flex: none; }
   .text { overflow-wrap: anywhere; }
+  .tools { margin-top: 8px; font-size: 13px; }
+  .tools input[type=text] { width: 150px; }
+  .badge { font-size: 11px; padding: 0 6px; border-radius: 4px; background: var(--line); flex: none; align-self: center; }
+  .msg { cursor: pointer; border-radius: 6px; padding-left: 4px; padding-right: 4px; }
+  .msg:hover { background: var(--line); }
+  .msg.hl { background: rgba(255, 190, 0, .22); }
+  .msg.super { background: rgba(255, 190, 0, .35); }
+  .emote { height: 1.6em; vertical-align: middle; }
+  #pinned { padding: 10px 16px; background: var(--panel); border-bottom: 2px solid var(--facebook); font-size: 1.25em; }
+  body[data-obs] { background: transparent; --text: #fff; --muted: #d0d4dc; }
+  body[data-obs] header, body[data-obs] footer { display: none; }
+  body[data-obs] main, body[data-obs] #pinned { text-shadow: 0 1px 3px rgba(0,0,0,.9); }
+  body[data-obs] #pinned { background: rgba(0,0,0,.55); }
+  body[data-obs] .msg:hover { background: none; }
   footer { padding: 8px 16px; background: var(--panel); border-top: 1px solid var(--line); }
   .hint { color: var(--muted); font-size: 13px; }
 </style>
@@ -83,7 +101,19 @@
     <span id="status">Aucune connexion</span><span id="statusYt"></span>
   </div>
   <div class="row filters" id="filters" role="group" aria-label="Filtrer par plateforme"></div>
+  <div class="row tools">
+    <input type="text" id="search" placeholder="Rechercher" aria-label="Rechercher">
+    <input type="text" id="hl" placeholder="Mots surlignés (a, b)" aria-label="Mots surlignés">
+    <input type="text" id="mute" placeholder="Masquer pseudos/mots (a, b)" aria-label="Masquer">
+    <button id="fsMinus" aria-label="Texte plus petit">A−</button>
+    <button id="fsPlus" aria-label="Texte plus grand">A+</button>
+    <button id="themeBtn">Clair / Sombre</button>
+    <label><input type="checkbox" id="sound"> Son si mot surligné</label>
+    <button id="obsBtn" title="Cache tout sauf le chat. Échap pour revenir.">Vue OBS</button>
+  </div>
 </header>
+
+<div id="pinned" hidden></div>
 
 <main id="feed" aria-live="polite">
   <div class="empty" id="empty">Connecte une chaîne Twitch ou un live YouTube pour voir les messages arriver ici.</div>
@@ -93,7 +123,7 @@
   <button id="pauseBtn" aria-pressed="false">Mettre en pause le défilement</button>
   <button id="demoBtn">Messages de test</button>
   <button id="clearBtn">Vider</button>
-  <span class="hint">Les 500 derniers messages sont conservés.</span>
+  <span class="hint">Clique sur un message pour l’épingler. 500 messages conservés.</span>
 </footer>
 
 <script>
@@ -113,6 +143,29 @@ const ICONS = {
   tiktok:   '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16.5 3c.3 2.4 1.8 4 4 4.2v3.1c-1.5 0-2.9-.5-4-1.3v6.2a6 6 0 1 1-6-6c.3 0 .6 0 .9.1v3.2a2.9 2.9 0 1 0 2 2.7V3z"/></svg>'
 };
 document.querySelectorAll("[data-icon]").forEach(el => { el.innerHTML = ICONS[el.dataset.icon]; });
+
+const cfg = Object.assign({ fs: 15, theme: "", search: "", hl: "", mute: "", sound: false },
+  (() => { try { return JSON.parse(localStorage.getItem("cfg")) || {}; } catch (e) { return {}; } })());
+cfg.search = "";
+const list = v => v.toLowerCase().split(",").map(x => x.trim()).filter(Boolean);
+const hay = m => (m.author + " " + m.text).toLowerCase();
+const isHl = m => { const w = list(cfg.hl); return w.length > 0 && w.some(x => hay(m).includes(x)); };
+function visible(m) {
+  if (!state.active.has(m.platform)) return false;
+  const h = hay(m);
+  if (cfg.search && !h.includes(cfg.search.toLowerCase())) return false;
+  return !list(cfg.mute).some(x => h.includes(x));
+}
+let audio;
+function ding() {
+  try {
+    audio = audio || new AudioContext();
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.connect(g); g.connect(audio.destination);
+    o.frequency.value = 880; g.gain.value = 0.08;
+    o.start(); o.stop(audio.currentTime + 0.15);
+  } catch (e) {}
+}
 
 const state = {
   messages: [],                      // flux unifié
@@ -171,11 +224,41 @@ function renderFilters() {
 }
 
 /* ---------- Affichage ---------- */
+function renderText(m) {
+  const t = document.createElement("span");
+  t.className = "text";
+  if (!m.emotes || !m.emotes.length) { t.textContent = m.text; return t; }
+  const chars = Array.from(m.text);
+  let i = 0;
+  for (const e of [...m.emotes].sort((x, y) => x.start - y.start)) {
+    if (e.start > i) t.append(chars.slice(i, e.start).join(""));
+    const img = document.createElement("img");
+    img.className = "emote";
+    img.alt = chars.slice(e.start, e.end + 1).join("");
+    img.loading = "lazy";
+    img.src = "https://static-cdn.jtvnw.net/emoticons/v2/" + encodeURIComponent(e.id) + "/default/dark/1.0";
+    t.append(img);
+    i = e.end + 1;
+  }
+  if (i < chars.length) t.append(chars.slice(i).join(""));
+  return t;
+}
+
+const pinnedEl = document.getElementById("pinned");
+function pin(m) {
+  const el = messageNode(m);
+  el.onclick = () => { pinnedEl.hidden = true; };
+  el.title = "Cliquer pour retirer";
+  pinnedEl.textContent = "";
+  pinnedEl.append(el);
+  pinnedEl.hidden = false;
+}
+
 function messageNode(m) {
   const p = PLATFORMS[m.platform];
   const el = document.createElement("div");
-  el.className = "msg";
-  el.dataset.platform = m.platform;
+  el.className = "msg" + (m.super ? " super" : "") + (isHl(m) ? " hl" : "");
+  el.title = "Cliquer pour épingler";
 
   const dot = document.createElement("span");
   dot.className = "ico c-" + m.platform;
@@ -186,16 +269,20 @@ function messageNode(m) {
   time.className = "time";
   time.textContent = new Date(m.time).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
 
+  const badges = [...(m.badges || []), ...(m.super ? ["Super Chat " + m.super] : [])].map(b => {
+    const x = document.createElement("span");
+    x.className = "badge";
+    x.textContent = b;
+    return x;
+  });
+
   const author = document.createElement("span");
   author.className = "author";
   author.textContent = m.author;
   if (m.color) author.style.color = m.color;
 
-  const text = document.createElement("span");
-  text.className = "text";
-  text.textContent = m.text; // textContent : jamais d'HTML injecté depuis le chat
-
-  el.append(dot, time, author, text);
+  el.append(dot, time, ...badges, author, renderText(m));
+  el.onclick = () => pin(m);
   return el;
 }
 
@@ -205,12 +292,12 @@ function scrollDown() {
 
 function refresh() {
   feed.textContent = "";
-  const visible = state.messages.filter(m => state.active.has(m.platform));
-  if (visible.length === 0) {
+  const shown = state.messages.filter(visible);
+  if (shown.length === 0) {
     feed.appendChild(empty);
   } else {
     const frag = document.createDocumentFragment();
-    visible.forEach(m => frag.appendChild(messageNode(m)));
+    shown.forEach(m => frag.appendChild(messageNode(m)));
     feed.appendChild(frag);
   }
   renderFilters();
@@ -222,7 +309,8 @@ function addMessage(m) {
   state.messages.push(m);
   if (state.messages.length > MAX_MESSAGES) state.messages.shift();
   if (empty.parentNode) empty.remove();
-  if (state.active.has(m.platform)) {
+  if (visible(m)) {
+    if (cfg.sound && isHl(m)) ding();
     feed.appendChild(messageNode(m));
     while (feed.children.length > MAX_MESSAGES) feed.firstChild.remove();
     scrollDown();
@@ -232,6 +320,11 @@ function addMessage(m) {
 
 /* ---------- Connecteur Twitch (lecture anonyme, sans connexion) ---------- */
 let twitchSocket = null;
+const TW_BADGES = { broadcaster: "Streamer", moderator: "Modo", vip: "VIP", subscriber: "Abo" };
+const parseEmotes = str => !str ? [] : str.split("/").flatMap(g => {
+  const [id, ranges] = g.split(":");
+  return ranges.split(",").map(r => { const [a, b] = r.split("-"); return { id, start: +a, end: +b }; });
+});
 
 function connectTwitch(channel) {
   channel = channel.trim().replace(/^#/, "").toLowerCase();
@@ -262,6 +355,8 @@ function connectTwitch(channel) {
         author: tags["display-name"] || m[2],
         color: tags["color"] || "",
         text: m[3],
+        badges: (tags.badges || "").split(",").map(b => TW_BADGES[b.split("/")[0]]).filter(Boolean),
+        emotes: parseEmotes(tags.emotes),
         time: Number(tags["tmi-sent-ts"]) || Date.now()
       });
     }
@@ -335,12 +430,19 @@ async function connectYouTube(key, video) {
       const items = first ? d.items.slice(-20) : d.items;
       first = false;
       for (const it of items) {
-        const text = it.snippet.displayMessage;
-        if (!text) continue;
+        const sc = it.snippet.superChatDetails;
+        const text = (sc && sc.userComment) || it.snippet.displayMessage || "";
+        if (!text && !sc) continue;
+        const ad = it.authorDetails, badges = [];
+        if (ad.isChatOwner) badges.push("Streamer");
+        if (ad.isChatModerator) badges.push("Modo");
+        if (ad.isChatSponsor) badges.push("Membre");
         addMessage({
           platform: "youtube",
-          author: it.authorDetails.displayName,
+          author: ad.displayName,
           color: "",
+          badges,
+          super: sc ? sc.amountDisplayString : "",
           text,
           time: Date.parse(it.snippet.publishedAt) || Date.now()
         });
@@ -391,6 +493,31 @@ document.getElementById("demoBtn").onclick = () => {
     setTimeout(() => addMessage({ platform, author, text, color: "", time: Date.now() }), i * 400));
 };
 
+/* ---------- Réglages ---------- */
+function saveCfg() { try { localStorage.setItem("cfg", JSON.stringify(cfg)); } catch (e) {} }
+function applyCfg() {
+  feed.style.fontSize = cfg.fs + "px";
+  if (cfg.theme) document.documentElement.dataset.theme = cfg.theme;
+  else delete document.documentElement.dataset.theme;
+}
+for (const [id, key] of [["search", "search"], ["hl", "hl"], ["mute", "mute"]]) {
+  const el = document.getElementById(id);
+  el.value = cfg[key];
+  el.oninput = () => { cfg[key] = el.value; saveCfg(); refresh(); };
+}
+const soundEl = document.getElementById("sound");
+soundEl.checked = cfg.sound;
+soundEl.onchange = () => { cfg.sound = soundEl.checked; if (cfg.sound) { audio = audio || new AudioContext(); ding(); } saveCfg(); };
+document.getElementById("fsMinus").onclick = () => { cfg.fs = Math.max(11, cfg.fs - 1); saveCfg(); applyCfg(); };
+document.getElementById("fsPlus").onclick = () => { cfg.fs = Math.min(30, cfg.fs + 1); saveCfg(); applyCfg(); };
+document.getElementById("themeBtn").onclick = () => {
+  const dark = cfg.theme ? cfg.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+  cfg.theme = dark ? "light" : "dark"; saveCfg(); applyCfg();
+};
+document.getElementById("obsBtn").onclick = () => { document.body.dataset.obs = "1"; };
+addEventListener("keydown", e => { if (e.key === "Escape") delete document.body.dataset.obs; });
+applyCfg();
+
 /* ---------- Démarrage ---------- */
 try {
   const saved = localStorage.getItem("twitchChannel");
@@ -399,6 +526,17 @@ try {
   document.getElementById("ytVideo").value = localStorage.getItem("ytVideo") || "";
 } catch (e) {}
 renderFilters();
+
+// Vue OBS : ouvrir la page avec #obs à la fin de l'adresse, elle se reconnecte toute seule
+if (location.hash === "#obs") {
+  document.body.dataset.obs = "1";
+  try {
+    const ch = localStorage.getItem("twitchChannel");
+    if (ch) connectTwitch(ch);
+    const k = localStorage.getItem("ytKey"), v = localStorage.getItem("ytVideo");
+    if (k && v) connectYouTube(k, v);
+  } catch (e) {}
+}
 </script>
 </body>
 </html>
