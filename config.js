@@ -10,5 +10,5 @@
    ============================================================ */
 window.QSC_CONFIG = {
   YT_API_KEY: "",
-  TWITCH_CLIENT_ID: ""
+  TWITCH_CLIENT_ID: "hhg496kpk8h4pgga5lk9pqt2vdigxh"
 };
